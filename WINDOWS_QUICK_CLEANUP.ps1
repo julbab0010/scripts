@@ -1,3 +1,4 @@
+
 # ==========================================
 # WINDOWS QUICK CLEANUP
 # Created by Julbab0010
@@ -20,6 +21,10 @@ function Write-Log {
     Write-Host $Entry
 }
 
+function Get-FreeSpace {
+    return (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'").FreeSpace
+}
+
 function Invoke-CleanupStep {
     param(
         [string]$Name,
@@ -37,9 +42,14 @@ function Invoke-CleanupStep {
     }
 }
 
+# Initial disk space
+$SpaceBefore = Get-FreeSpace
+
 Write-Log "================================"
 Write-Log "Starting Windows Quick Cleanup"
 Write-Log "================================"
+
+Write-Log ("Free space before: {0:N2} GB" -f ($SpaceBefore / 1GB))
 
 # 1. User temporary files
 Invoke-CleanupStep "User temporary files" {
@@ -72,7 +82,25 @@ Invoke-CleanupStep "Restart Windows Update service" {
     Start-Service wuauserv -ErrorAction Stop
 }
 
-# Summary
+# Final disk space
+$SpaceAfter = Get-FreeSpace
+$SpaceRecovered = $SpaceAfter - $SpaceBefore
+
+Write-Log "================================"
+Write-Log "CLEANUP SUMMARY"
+Write-Log "================================"
+
+Write-Log ("Free space before: {0:N2} GB" -f ($SpaceBefore / 1GB))
+Write-Log ("Free space after:  {0:N2} GB" -f ($SpaceAfter / 1GB))
+Write-Log ("Space recovered:   {0:N2} MB" -f ($SpaceRecovered / 1MB))
+
+if ($SpaceRecovered -ge 0) {
+    Write-Log ("Space recovered:   {0:N2} GB" -f ($SpaceRecovered / 1GB))
+}
+else {
+    Write-Log "Free space decreased during cleanup."
+}
+
 Write-Log "================================"
 
 if ($script:Failures -eq 0) {
@@ -88,6 +116,7 @@ else {
 Write-Log "================================"
 
 Write-Host ""
+Write-Host "Disk space recovered: $([math]::Round($SpaceRecovered / 1MB, 2)) MB" -ForegroundColor Green
 Write-Host "Log saved to: $LogFile"
 
 Read-Host "Press Enter to exit"
