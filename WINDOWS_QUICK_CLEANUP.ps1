@@ -1,7 +1,7 @@
 
 # ==========================================
 # WINDOWS QUICK CLEANUP
-# Version 3.2
+# Version 3.4
 # Created by Julbab0010
 # ==========================================
 
@@ -12,8 +12,6 @@
 $LogDirectory = Join-Path $env:ProgramData "WindowsQuickCleanup"
 $LogFile = Join-Path $LogDirectory "cleanup.log"
 
-$MaxLogSizeMB = 5
-$MaxArchivedLogs = 5
 
 # Disable standard PowerShell confirmation prompts
 $ConfirmPreference = 'None'
@@ -24,6 +22,21 @@ $ConfirmPreference = 'None'
 
 New-Item -ItemType Directory -Path $LogDirectory -Force |
     Out-Null
+
+# Start each run with a fresh log file.
+# FileMode.Create truncates an existing file or creates a new one.
+try {
+    $LogStream = [System.IO.File]::Open(
+        $LogFile,
+        [System.IO.FileMode]::Create,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::Read
+    )
+    $LogStream.Dispose()
+}
+catch {
+    throw "Unable to reset the cleanup log: $($_.Exception.Message)"
+}
 
 $script:Failures = 0
 $script:FilesRemoved = 0
@@ -49,45 +62,6 @@ function Write-Log {
     Add-Content -Path $LogFile -Value $Entry
     Write-Host $Entry
 }
-
-# ------------------------------------------
-# LOG ROTATION
-# ------------------------------------------
-
-if (Test-Path $LogFile) {
-
-    $LogSize = (Get-Item $LogFile).Length / 1MB
-
-    if ($LogSize -ge $MaxLogSizeMB) {
-
-        $ArchiveName = "cleanup-{0}.log" -f (
-            Get-Date -Format "yyyyMMdd-HHmmss-fff"
-        )
-
-        $ArchivePath = Join-Path $LogDirectory $ArchiveName
-
-        try {
-            Move-Item -LiteralPath $LogFile `
-                -Destination $ArchivePath `
-                -Confirm:$false -ErrorAction Stop
-        }
-        catch {
-            Write-Warning "Log rotation failed: $($_.Exception.Message)"
-        }
-    }
-}
-
-# Keep only the five most recent archived logs
-Get-ChildItem -Path $LogDirectory `
-    -Filter "cleanup-*.log" -File `
-    -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -Skip $MaxArchivedLogs |
-    ForEach-Object {
-        Remove-Item -LiteralPath $_.FullName `
-            -Force -Confirm:$false `
-            -ErrorAction SilentlyContinue
-    }
 
 # ------------------------------------------
 # DISK SPACE
@@ -330,7 +304,7 @@ catch {
 $SpaceBefore = Get-FreeSpace
 
 Write-Log "================================"
-Write-Log "WINDOWS QUICK CLEANUP v3.2"
+Write-Log "WINDOWS QUICK CLEANUP v3.4"
 Write-Log "================================"
 
 Write-Log "Computer: $ComputerName"
