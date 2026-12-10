@@ -1,7 +1,7 @@
 
 # ==========================================
 # WINDOWS QUICK CLEANUP
-# Version 3.0
+# Version 3.1
 # Created by Julbab0010
 # ==========================================
 
@@ -15,6 +15,9 @@ $LogFile = Join-Path $LogDirectory "cleanup.log"
 $MaxLogSizeMB = 5
 $MaxArchivedLogs = 5
 
+# Disable standard PowerShell confirmation prompts
+$ConfirmPreference = 'None'
+
 # ------------------------------------------
 # INITIALIZATION
 # ------------------------------------------
@@ -23,13 +26,29 @@ New-Item -ItemType Directory -Path $LogDirectory -Force |
     Out-Null
 
 $script:Failures = 0
-$script:Skipped = 0
-$script:Removed = 0
+$script:FilesRemoved = 0
+$script:DirectoriesRemoved = 0
+$script:FilesSkipped = 0
+$script:DirectoriesSkipped = 0
 $script:ActiveCategory = $null
 $script:CategoryStats = @()
 
 $StartTime = Get-Date
 $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+
+# ------------------------------------------
+# LOGGING
+# ------------------------------------------
+
+function Write-Log {
+    param([string]$Message)
+
+    $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    $Entry = "[$Timestamp] $Message"
+
+    Add-Content -Path $LogFile -Value $Entry
+    Write-Host $Entry
+}
 
 # ------------------------------------------
 # LOG ROTATION
@@ -49,7 +68,8 @@ if (Test-Path $LogFile) {
 
         try {
             Move-Item -LiteralPath $LogFile `
-                -Destination $ArchivePath -ErrorAction Stop
+                -Destination $ArchivePath `
+                -Confirm:$false -ErrorAction Stop
         }
         catch {
             Write-Warning "Log rotation failed: $($_.Exception.Message)"
@@ -58,53 +78,20 @@ if (Test-Path $LogFile) {
 }
 
 # Keep only the five most recent archived logs
-Get-ChildItem -Path $LogDirectory -Filter "cleanup-*.log" `
-    -File -ErrorAction SilentlyContinue |
+Get-ChildItem -Path $LogDirectory `
+    -Filter "cleanup-*.log" -File `
+    -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending |
     Select-Object -Skip $MaxArchivedLogs |
-    Remove-Item -Force -Confirm:$false -ErrorAction SilentlyContinue
-
-# ------------------------------------------
-# LOGGING
-# ------------------------------------------
-
-function Write-Log {
-    param([string]$Message)
-
-    $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $Entry = "[$Timestamp] $Message"
-
-    Add-Content -Path $LogFile -Value $Entry
-    Write-Host $Entry
-}
-
-# ------------------------------------------
-# STATISTICS HELPERS
-# ------------------------------------------
-
-function Add-Skipped {
-    param([string]$Message)
-
-    $script:Skipped++
-
-    if ($script:ActiveCategory) {
-        $script:ActiveCategory.Skipped++
+    ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName `
+            -Force -Confirm:$false `
+            -ErrorAction SilentlyContinue
     }
 
-    Write-Log "SKIPPED: $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-
-    $script:Failures++
-
-    if ($script:ActiveCategory) {
-        $script:ActiveCategory.Failures++
-    }
-
-    Write-Log "FAILED: $Message"
-}
+# ------------------------------------------
+# DISK SPACE
+# ------------------------------------------
 
 function Get-FreeSpace {
 
@@ -124,6 +111,46 @@ function Get-FreeSpace {
 }
 
 # ------------------------------------------
+# STATISTICS
+# ------------------------------------------
+
+function Add-Skipped {
+    param(
+        [string]$Message,
+        [bool]$IsDirectory = $false
+    )
+
+    if ($IsDirectory) {
+        $script:DirectoriesSkipped++
+
+        if ($script:ActiveCategory) {
+            $script:ActiveCategory.DirectoriesSkipped++
+        }
+    }
+    else {
+        $script:FilesSkipped++
+
+        if ($script:ActiveCategory) {
+            $script:ActiveCategory.FilesSkipped++
+        }
+    }
+
+    Write-Log "SKIPPED: $Message"
+}
+
+function Add-Failure {
+    param([string]$Message)
+
+    $script:Failures++
+
+    if ($script:ActiveCategory) {
+        $script:ActiveCategory.Failures++
+    }
+
+    Write-Log "FAILED: $Message"
+}
+
+# ------------------------------------------
 # SAFE FOLDER CLEANUP
 # ------------------------------------------
 
@@ -140,34 +167,49 @@ function Clear-FolderContents {
 
     foreach ($Item in $Items) {
 
+        $IsDirectory = $Item.PSIsContainer
+
         try {
 
-            # Process regular directories recursively.
-            # Do not traverse reparse points.
-            if ($Item.PSIsContainer -and
+            if ($IsDirectory -and
                 -not ($Item.Attributes -band
                     [IO.FileAttributes]::ReparsePoint)) {
 
+                # Recursively process regular directories
                 Clear-FolderContents -Path $Item.FullName
 
+                # Remove directory after processing its contents
                 Remove-Item -LiteralPath $Item.FullName `
                     -Force -Confirm:$false -ErrorAction Stop
             }
             else {
 
+                # Treat files and reparse points as individual items
                 Remove-Item -LiteralPath $Item.FullName `
-                    -Force -Recurse -Confirm:$false `
-                    -ErrorAction Stop
+                    -Force -Confirm:$false -ErrorAction Stop
             }
 
-            $script:Removed++
+            if ($IsDirectory) {
 
-            if ($script:ActiveCategory) {
-                $script:ActiveCategory.Removed++
+                $script:DirectoriesRemoved++
+
+                if ($script:ActiveCategory) {
+                    $script:ActiveCategory.DirectoriesRemoved++
+                }
+            }
+            else {
+
+                $script:FilesRemoved++
+
+                if ($script:ActiveCategory) {
+                    $script:ActiveCategory.FilesRemoved++
+                }
             }
         }
         catch {
-            Add-Skipped "$($Item.FullName) - $($_.Exception.Message)"
+            Add-Skipped `
+                -Message "$($Item.FullName) - $($_.Exception.Message)" `
+                -IsDirectory $IsDirectory
         }
     }
 }
@@ -184,8 +226,10 @@ function Invoke-CleanupStep {
 
     $Category = [PSCustomObject]@{
         Name = $Name
-        Removed = 0
-        Skipped = 0
+        FilesRemoved = 0
+        DirectoriesRemoved = 0
+        FilesSkipped = 0
+        DirectoriesSkipped = 0
         Failures = 0
         SpaceBefore = Get-FreeSpace
         SpaceAfter = $null
@@ -212,7 +256,6 @@ function Invoke-CleanupStep {
         $StepTimer.Stop()
 
         $Category.Duration = $StepTimer.Elapsed
-
         $Category.SpaceAfter = Get-FreeSpace
 
         if ($null -ne $Category.SpaceBefore -and
@@ -222,9 +265,11 @@ function Invoke-CleanupStep {
                 $Category.SpaceAfter - $Category.SpaceBefore
         }
 
-        Write-Log ("Duration: {0}" -f $Category.Duration)
-        Write-Log "Items removed: $($Category.Removed)"
-        Write-Log "Items skipped: $($Category.Skipped)"
+        Write-Log "Duration: $($Category.Duration)"
+        Write-Log "Files removed: $($Category.FilesRemoved)"
+        Write-Log "Directories removed: $($Category.DirectoriesRemoved)"
+        Write-Log "Files skipped: $($Category.FilesSkipped)"
+        Write-Log "Directories skipped: $($Category.DirectoriesSkipped)"
         Write-Log "Failures: $($Category.Failures)"
 
         if ($null -ne $Category.SpaceRecovered) {
@@ -244,7 +289,8 @@ function Invoke-CleanupStep {
 $ComputerName = $env:COMPUTERNAME
 
 try {
-    $OS = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+    $OS = Get-CimInstance Win32_OperatingSystem `
+        -ErrorAction Stop
 
     $WindowsVersion = $OS.Caption
     $WindowsBuild = $OS.BuildNumber
@@ -261,7 +307,7 @@ catch {
 $SpaceBefore = Get-FreeSpace
 
 Write-Log "================================"
-Write-Log "WINDOWS QUICK CLEANUP v3.0"
+Write-Log "WINDOWS QUICK CLEANUP v3.1"
 Write-Log "================================"
 
 Write-Log "Computer: $ComputerName"
@@ -300,7 +346,11 @@ Invoke-CleanupStep "Windows temporary files" {
 
 Invoke-CleanupStep "Recycle Bin" {
 
-    Clear-RecycleBin -Force -ErrorAction Stop
+    Clear-RecycleBin -Force -Confirm:$false `
+        -ErrorAction Stop
+
+    Write-Log "Recycle Bin cleanup command completed."
+    Write-Log "Individual Recycle Bin item counts are not available."
 
 }
 
@@ -351,14 +401,13 @@ Invoke-CleanupStep "Windows Update download cache" {
             }
         }
 
-        # Attempt cache cleanup even if a service failed to stop.
         Clear-FolderContents -Path `
             "C:\Windows\SoftwareDistribution\Download"
 
     }
     finally {
 
-        # Restore services that were originally running.
+        # Restore services that were originally running
         foreach ($Service in $OriginallyRunning) {
 
             try {
@@ -367,7 +416,8 @@ Invoke-CleanupStep "Windows Update download cache" {
 
                 if ($CurrentState.Status -ne "Running") {
 
-                    Start-Service -Name $Service -ErrorAction Stop
+                    Start-Service -Name $Service `
+                        -ErrorAction Stop
 
                     (Get-Service -Name $Service).WaitForStatus(
                         "Running",
@@ -419,8 +469,10 @@ foreach ($Category in $script:CategoryStats) {
     Write-Log "--------------------------------"
     Write-Log "$($Category.Name)"
     Write-Log "Duration: $($Category.Duration)"
-    Write-Log "Removed: $($Category.Removed)"
-    Write-Log "Skipped: $($Category.Skipped)"
+    Write-Log "Files removed: $($Category.FilesRemoved)"
+    Write-Log "Directories removed: $($Category.DirectoriesRemoved)"
+    Write-Log "Files skipped: $($Category.FilesSkipped)"
+    Write-Log "Directories skipped: $($Category.DirectoriesSkipped)"
     Write-Log "Failures: $($Category.Failures)"
 
     if ($null -ne $Category.SpaceRecovered) {
@@ -447,8 +499,10 @@ if ($null -ne $SpaceBefore -and
 }
 
 Write-Log "Total duration: $($Stopwatch.Elapsed)"
-Write-Log "Items removed: $script:Removed"
-Write-Log "Items skipped: $script:Skipped"
+Write-Log "Files removed: $script:FilesRemoved"
+Write-Log "Directories removed: $script:DirectoriesRemoved"
+Write-Log "Files skipped: $script:FilesSkipped"
+Write-Log "Directories skipped: $script:DirectoriesSkipped"
 Write-Log "Operation failures: $script:Failures"
 
 if ($script:Failures -eq 0) {
@@ -476,8 +530,10 @@ Write-Host " WINDOWS QUICK CLEANUP COMPLETED"
 Write-Host "========================================"
 
 Write-Host "Computer: $ComputerName"
-Write-Host "Items removed: $script:Removed"
-Write-Host "Items skipped: $script:Skipped"
+Write-Host "Files removed: $script:FilesRemoved"
+Write-Host "Directories removed: $script:DirectoriesRemoved"
+Write-Host "Files skipped: $script:FilesSkipped"
+Write-Host "Directories skipped: $script:DirectoriesSkipped"
 Write-Host "Failures: $script:Failures"
 Write-Host "Duration: $($Stopwatch.Elapsed)"
 
