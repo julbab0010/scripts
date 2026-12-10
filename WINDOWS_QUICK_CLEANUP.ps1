@@ -1,7 +1,7 @@
 
 # ==========================================
 # WINDOWS QUICK CLEANUP
-# Version 3.1
+# Version 3.2
 # Created by Julbab0010
 # ==========================================
 
@@ -155,7 +155,10 @@ function Add-Failure {
 # ------------------------------------------
 
 function Clear-FolderContents {
-    param([string]$Path)
+    param(
+        [string]$Path,
+        [string[]]$ExcludeDirectoryNames = @()
+    )
 
     if (-not (Test-Path -LiteralPath $Path)) {
         Write-Log "Folder not found: $Path"
@@ -175,16 +178,36 @@ function Clear-FolderContents {
                 -not ($Item.Attributes -band
                     [IO.FileAttributes]::ReparsePoint)) {
 
-                # Recursively process regular directories
-                Clear-FolderContents -Path $Item.FullName
+                # Preserve explicitly excluded directories and their contents.
+                if ($ExcludeDirectoryNames -contains $Item.Name) {
+                    Add-Skipped `
+                        -Message "$($Item.FullName) - Excluded by cleanup policy" `
+                        -IsDirectory $true
+                    continue
+                }
 
-                # Remove directory after processing its contents
-                Remove-Item -LiteralPath $Item.FullName `
-                    -Force -Confirm:$false -ErrorAction Stop
+                # Recursively process regular directories.
+                Clear-FolderContents -Path $Item.FullName `
+                    -ExcludeDirectoryNames $ExcludeDirectoryNames
+
+                # Only remove a directory if it is now empty.
+                # .NET Directory.Delete(..., $false) never prompts and
+                # will not recursively delete anything left behind.
+                $RemainingItems = @(Get-ChildItem -LiteralPath $Item.FullName `
+                    -Force -ErrorAction Stop)
+
+                if ($RemainingItems.Count -gt 0) {
+                    Add-Skipped `
+                        -Message "$($Item.FullName) - Preserved because it still contains items" `
+                        -IsDirectory $true
+                    continue
+                }
+
+                [System.IO.Directory]::Delete($Item.FullName, $false)
             }
             else {
 
-                # Treat files and reparse points as individual items
+                # Treat files and reparse points as individual items.
                 Remove-Item -LiteralPath $Item.FullName `
                     -Force -Confirm:$false -ErrorAction Stop
             }
@@ -307,7 +330,7 @@ catch {
 $SpaceBefore = Get-FreeSpace
 
 Write-Log "================================"
-Write-Log "WINDOWS QUICK CLEANUP v3.1"
+Write-Log "WINDOWS QUICK CLEANUP v3.2"
 Write-Log "================================"
 
 Write-Log "Computer: $ComputerName"
@@ -402,7 +425,8 @@ Invoke-CleanupStep "Windows Update download cache" {
         }
 
         Clear-FolderContents -Path `
-            "C:\Windows\SoftwareDistribution\Download"
+            "C:\Windows\SoftwareDistribution\Download" `
+            -ExcludeDirectoryNames @("Metadata")
 
     }
     finally {
