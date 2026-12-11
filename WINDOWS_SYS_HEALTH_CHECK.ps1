@@ -6,7 +6,20 @@
 # ==========================================
 
 Write-Host "=== SYSTEM INFO ==="
-Get-CimInstance Win32_OperatingSystem | Select-Object CSName, Caption, Version, OSArchitecture
+# Query operating system details
+$osInfo = Get-CimInstance -ClassName Win32_OperatingSystem |
+    Select-Object CSName, Caption, Version, OSArchitecture
+
+# Display formatted output in the console
+Write-Host "=== Operating System Summary ===" -ForegroundColor Cyan
+Write-Host "Computer Name : $($osInfo.CSName)"
+Write-Host "OS Edition    : $($osInfo.Caption)"
+Write-Host "Version       : $($osInfo.Version)"
+Write-Host "Architecture  : $($osInfo.OSArchitecture)"
+
+# Optional: Export the data to a CSV report
+$osInfo | Export-Csv -Path ".\OS_Inventory.csv" -NoTypeInformation
+
 
 #Get-ComputerInfo | Select-Object CsName, WindowsVersion, OsArchitecture
 
