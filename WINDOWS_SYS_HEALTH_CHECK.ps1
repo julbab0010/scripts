@@ -19,3 +19,8 @@ Get-Process | Sort-Object CPU -Descending | Select-Object -First 5
 
 Write-Host "`n=== STARTUP PROGRAMS ==="
 Get-CimInstance Win32_StartupCommand | Select Name, Command
+
+Read-Host "Press Enter to close this window"
+
+
+exit 0
