@@ -1,7 +1,7 @@
 
 # ==========================================
 # WINDOWS QUICK CLEANUP
-# Version 3.4
+# Version 3.5
 # Created by Julbab0010
 # ==========================================
 
@@ -304,7 +304,7 @@ catch {
 $SpaceBefore = Get-FreeSpace
 
 Write-Log "================================"
-Write-Log "WINDOWS QUICK CLEANUP v3.4"
+Write-Log "WINDOWS QUICK CLEANUP v3.5"
 Write-Log "================================"
 
 Write-Log "Computer: $ComputerName"
@@ -543,7 +543,19 @@ if ($null -ne $SpaceRecovered) {
 Write-Host ""
 Write-Host "Log file: $LogFile"
 
-Read-Host "Press Enter to exit"
+# Open the completed log automatically in Notepad.
+try {
+    if (Test-Path -LiteralPath $LogFile) {
+        Start-Process -FilePath "notepad.exe" -ArgumentList "`"$LogFile`""
+        Write-Host "The cleanup log has been opened in Notepad."
+    }
+}
+catch {
+    Write-Host "WARNING: Could not open the log automatically: $($_.Exception.Message)" `
+        -ForegroundColor Yellow
+}
+
+Read-Host "Press Enter to close this cleanup window"
 
 if ($script:Failures -gt 0) {
     exit 1
